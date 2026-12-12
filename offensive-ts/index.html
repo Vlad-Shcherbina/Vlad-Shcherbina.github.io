@@ -1,0 +1,197 @@
+<body>  <div id="error-message" style="background-color: red; position: fixed; z-index: 1000000; display: none">
+    unhandled error, see console logs
+  </div>
+  <script>
+    window.addEventListener('error', () => {
+      document.getElementById('error-message').style.display = 'block';
+    }, /* catch resource loading errors as well */ true);
+    window.onunhandledrejection = () => {
+      document.getElementById('error-message').style.display = 'block';
+    };
+  </script>
+
+<section id="How-to-write-Rust-in-any-language">
+<h1><del> How to write Rust in any language </del></h1>
+</section>
+<section id="Offensive-patterns-in-TypeScript">
+<h1>Offensive patterns in TypeScript</h1>
+<section id="Philosophy">
+<h2>Philosophy</h2>
+<p>Prefer to structure the code so that predictable programming errors result in compile-time failures.
+If that’s not easy to do, make them result in runtime failures.
+Make failures hard to ignore.</p>
+</section>
+<section id="Make-exceptions-hard-to-ignore">
+<h2>Make exceptions hard to ignore</h2>
+<p>Uncaught exceptions play a role similar to panics.
+A panic immediately aborts the process with a diagnostic message.
+Abort serves two purposes: preventing a misbehaving program from causing additional damage, and making the problem hard to ignore.</p>
+<p>In the context of a Web page, stopping all further activity to prevent additional damage is a hassle
+(requires finding and unsubscribing all event handlers),
+so in practice I wouldn’t bother.
+But at the very least we can make failures visible even when the JavaScript console is not open:</p>
+<pre><code class="language-html">&lt;body&gt;
+
+  &lt;div id="error-message" style="background-color: red; position: fixed; z-index: 1000000; display: none"&gt;
+    unhandled error, see console logs
+  &lt;/div&gt;
+  &lt;script&gt;
+    window.addEventListener('error', () =&gt; {
+      document.getElementById('error-message').style.display = 'block';
+    }, /* catch resource loading errors as well */ true);
+    window.onunhandledrejection = () =&gt; {
+      document.getElementById('error-message').style.display = 'block';
+    };
+  &lt;/script&gt;
+
+  ...
+</code></pre>
+<button onClick="throw new Error('simulated error')">Try it</button>
+</section>
+<section id="Assert">
+<h2>Assert</h2>
+<p>Don’t use <code>console.assert()</code>, because it only prints the error to the console, but otherwise ignores it.
+Instead, use something like this:</p>
+<pre><code class="language-ts">export function assert(cond: boolean, message?: string): asserts cond {
+    if (!cond) {
+        console.trace(message || "assert failed");
+        throw new Error(message || "assert failed");
+    }
+}
+</code></pre>
+<p>The <code>asserts cond</code> return “type” enables control-flow-based narrowing
+(the code below the assert statement will assume that the condition is satisfied for the purpose of type checking).</p>
+</section>
+<section id="Bang-operator">
+<h2>Bang operator</h2>
+<p><code>x!</code> doesn’t do a runtime check <a href="https://github.com/microsoft/TypeScript-wiki/blob/main/TypeScript-Design-Goals.md">by design</a>:</p>
+<blockquote>
+<p>Design goal 3: Impose no runtime overhead on emitted programs.</p>
+<p>Design goal 9: Use a consistent, fully erasable, structural type system.</p>
+</blockquote>
+<p>So by using <code>x!</code>, the programmer says “trust me” to the compiler (analogous to Rust’s <code>unsafe</code>, but without nasal demons).</p>
+<p>Instead, prefer to use something that backs the type assertion with a runtime check:</p>
+<pre><code class="language-ts">export function bang&lt;T&gt;(x: T): NonNullable&lt;T&gt; {
+    assert(x !== null &amp;&amp; x !== undefined);
+    return x;
+}
+</code></pre>
+<p>Example:</p>
+<pre><code class="language-ts">let root = bang(document.getElementById("root"));
+// failure to find root is a programming error, so we don't explicitly handle it but also don't silently ignore it
+</code></pre>
+<p>One minor limitation is that <code>bang()</code> narrows the return value, but not the original argument
+(issue <a href="https://github.com/microsoft/TypeScript/issues/40562">#40562</a>):</p>
+<pre><code class="language-ts">let x: number | null = ...;
+let y: number = bang(x); // type checks :)
+let z: number = x; // type error :(
+</code></pre>
+</section>
+<section id="Exhaustive-matching">
+<h2>Exhaustive matching</h2>
+<pre><code class="language-ts">type Pet = {
+    type: "cat",
+    lives_left: number,
+} | {
+    type: "dog",
+    is_good_boy: boolean,
+}
+...
+
+// BAD: when another variant is added, nobody will remember to update the consuming code, and it will silently do the wrong thing
+switch (pet.type) {
+    case "cat": console.log("cat", pet.lives_left); break;
+    case "dog": console.log("dog", pet.is_good_boy); break;
+}
+
+// better: at least it will fail at runtime if we hit it
+switch (pet.type) {
+    case "cat": console.log("cat", pet.lives_left); break;
+    case "dog": console.log("dog", pet.is_good_boy); break;
+    default: assert(false, pet.type);
+}
+
+// even better
+switch (pet.type) {
+    case "cat": console.log("cat", pet.lives_left); break;
+    case "dog": console.log("dog", pet.is_good_boy); break;
+    default:
+        pet satisfies never; // will be a type error if there is an unhandled variant
+        assert(false, (pet as Pet).type); // runtime check in case the wrong value finds its way here because of TypeScript's unsoundness
+}
+
+// BEST: concise
+switch (pet.type) {
+    case "cat": console.log("cat", pet.lives_left); break;
+    case "dog": console.log("dog", pet.is_good_boy); break;
+    default: never(pet);
+}
+
+// not specific to the switch statement, works with else-if chains too
+if (pet.type === "cat") {
+    console.log("cat", pet.lives_left);
+} else if (pet.type === "dog") {
+    console.log("dog", pet.is_good_boy);
+} else {
+    never(pet);
+}
+</code></pre>
+<p>where</p>
+<pre><code class="language-ts">export function never(x: never): never {
+    assert(false, JSON.stringify(x));
+}
+</code></pre>
+<p>It has a fun signature:</p>
+<ul>
+<li>
+The first <code>never</code> is in the value space (function name), so it doesn’t collide with the built-in type name <code>never</code>.
+</li>
+<li>
+The second occurrence of <code>never</code> (argument type) is the most important one: this is where the type check will fail if we didn’t rule out all variants.
+</li>
+<li>
+The third occurrence (return type) is mostly cosmetic. It says that the function doesn’t return in the normal way even if we manage to somehow call it.
+</li>
+</ul>
+<p>This is essentially <a href="https://www.typescriptlang.org/docs/handbook/2/narrowing.html#exhaustiveness-checking">the exhaustiveness check pattern from the handbook</a>
+(formerly called <a href="https://www.typescriptlang.org/docs/handbook/unions-and-intersections.html#union-exhaustiveness-checking"><code>assertNever</code></a>),
+but I like my <code>never()</code> shortcut better.</p>
+</section>
+<section id="Exhaustive-object-destructuring">
+<h2>Exhaustive object destructuring</h2>
+<pre><code class="language-ts">interface MyStruct {
+    field1: number,
+    field2: number,
+    field3: number, // recently added
+}
+
+// consuming code
+let { field1, field2 } = my_struct_value;
+</code></pre>
+<p>For some applications, it would be convenient if the type checker reminded us to revisit the consuming code when the type definition changes.
+JavaScript is totally fine with not consuming all fields at runtime,
+and correspondingly TypeScript permits it for the purpose of type checking.
+So adding a new field is not a type error.</p>
+<p>To make it a type error in cases where we do care about processing all fields, use this pattern:</p>
+<pre><code class="language-ts">let { field1, field2, ...rest } = my_struct_value;
+assert_keyless(rest);
+// Error: Argument of type '{ field3: number; }' is not assignable to parameter of type '"should have no keys"'.
+</code></pre>
+<p>where</p>
+<pre><code class="language-ts">export function assert_keyless&lt;T extends object&gt;(
+  obj: [keyof T] extends [never] ? T : "should have no keys"
+) {
+    assert(Reflect.ownKeys(obj as object).length === 0, JSON.stringify(obj));
+}
+</code></pre>
+<p>I hope I will never have to revisit the black magic involved in the implementation of this function.</p>
+</section>
+<section id="Related-work">
+<h2>Related work</h2>
+<p>This post is in part inspired by <a href="https://corrode.dev/blog/defensive-programming/">Patterns for Defensive Programming in Rust</a>.
+In Rust, the language already nudges you into the right space, so the main thing to do is not fight it.
+TypeScript, on the other hand, doesn’t directly encourage this style but merely makes it possible.
+So you have to apply the patterns a little bit more deliberately.</p>
+</section>
+</section>
+</body>
