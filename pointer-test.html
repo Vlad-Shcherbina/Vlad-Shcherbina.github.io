@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pen &amp; touch test</title>
+<style>
+*{box-sizing:border-box}
+body{max-width:980px;margin:4vh auto;padding:0 4vw;background:#f4f6f7;color:#18323c;font:16px/1.45 system-ui,sans-serif}
+h1{font-size:1.55rem;margin:0}
+button{float:right;border:0;border-radius:6px;padding:.65em 1.2em;background:#18323c;color:white;font:inherit;cursor:pointer}
+canvas{display:block;width:100%;height:clamp(170px,38vh,420px);background:radial-gradient(#d3dfe2 1px,transparent 1.3px) center/20px 20px white;border:1px solid #adbec3;border-radius:10px;touch-action:none;user-select:none;cursor:crosshair}
+table{width:100%;text-align:left;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{padding:.5em .35em;border-bottom:1px solid #ced8db;white-space:nowrap}
+th{font-size:.84em}section{overflow:auto}
+output{display:block;padding:.7em 0;color:#315763;font:15px/1.5 monospace}
+small{display:block;margin-top:1em;color:#435e69}
+</style>
+<button id="reset">Reset</button>
+<h1>Pen &amp; touch test</h1>
+<p>Move the pen just above the grid. Draw lightly, then press harder. Try a finger and the TrackPoint too.</p>
+<canvas aria-label="Draw or hover here"></canvas>
+<output>Waiting for movement over the grid…</output>
+<section><table>
+<thead><tr><th>Reported type</th><th>Pen hover</th><th>Pressure while down</th><th>Peak tilt X / Y</th><th>Buttons seen</th></tr></thead>
+<tbody></tbody>
+</table></section>
+<small>Results accumulate until reset. Hover means pen movement with no buttons and zero pressure. A steady 0.500 can be the browser’s default. Button bits include 1 for tip or primary contact, 2 for secondary click and 32 for eraser. The grid captures touch so you can test it without scrolling.</small>
+<script>
+const grid = document.querySelector('canvas'), ctx = grid.getContext('2d');
+const output = document.querySelector('output'), rows = document.querySelector('tbody');
+const stats = new Map(), prev = new Map();
+const colors = {pen:'#007665', touch:'#b14b16', mouse:'#345ac3'};
+function reset() {
+  grid.width = grid.clientWidth;
+  grid.height = grid.clientHeight;
+  ctx.lineCap = 'round';
+  rows.replaceChildren();
+  stats.clear();
+  prev.clear();
+  output.textContent = 'Waiting for movement over the grid…';
+}
+function record(e) {
+  const {pointerId:id, pressure:p, buttons:b, tiltX:tx, tiltY:ty} = e;
+  const type = e.pointerType || 'unknown';
+  if (!stats.has(type)) {
+    const row = rows.insertRow();
+    const cells = Array.from({length:5}, () => row.insertCell());
+    cells[0].textContent = type;
+    cells[0].style.color = colors[type] || '#18323c';
+    stats.set(type, {cells, hover:false, min:Infinity, max:0, x:0, y:0, bits:new Set()});
+  }
+  const s = stats.get(type);
+  if (type === 'pen' && e.type === 'pointermove' && !b && !p) s.hover = true;
+  s.cells[1].textContent = type === 'pen' ? (s.hover ? 'Seen' : 'Pending') : '—';
+  s.x = Math.max(s.x, Math.abs(tx));
+  s.y = Math.max(s.y, Math.abs(ty));
+  s.cells[3].textContent = s.x+'° / '+s.y+'°';
+  if (b) s.bits.add(b);
+  s.cells[4].textContent = [...s.bits].join(', ') || '—';
+  output.textContent = type+' · '+e.type+' · pressure '+p.toFixed(3)+' · buttons '+b+' · tilt '+tx+'°, '+ty+'°';
+  if (e.type === 'pointerdown') grid.setPointerCapture(id);
+  if ((b & 33) && (e.type === 'pointerdown' || e.type === 'pointermove')) {
+    s.min = Math.min(s.min,p);
+    s.max = Math.max(s.max,p);
+    const x = e.offsetX * grid.width / grid.clientWidth;
+    const y = e.offsetY * grid.height / grid.clientHeight;
+    const from = prev.get(id) || [x,y];
+    ctx.strokeStyle = colors[type] || '#18323c';
+    ctx.lineWidth = 1 + p*13;
+    ctx.beginPath();
+    ctx.moveTo(...from);
+    ctx.lineTo(x+.001,y);
+    ctx.stroke();
+    prev.set(id,[x,y]);
+  } else prev.delete(id);
+  s.cells[2].textContent = isFinite(s.min) ? s.min.toFixed(3)+' – '+s.max.toFixed(3) : '—';
+}
+for (const name of ['pointermove','pointerdown','pointerup','pointercancel']) grid.addEventListener(name,record);
+grid.addEventListener('contextmenu', e => e.preventDefault());
+document.querySelector('#reset').onclick = reset;
+reset();
+</script>
+</html>
